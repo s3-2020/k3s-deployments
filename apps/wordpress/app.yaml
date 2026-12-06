@@ -47,7 +47,7 @@ spec:
           ports: [{ containerPort: 80 }]
           env:
             - name: WORDPRESS_DB_HOST
-              value: wordpress-db
+              value: 10.22.80.22
             - name: WORDPRESS_DB_USER
               value: wordpress
             - name: WORDPRESS_DB_NAME

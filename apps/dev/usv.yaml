@@ -47,11 +47,11 @@ spec:
           ports: [{ containerPort: 80 }]
           env:
             - name: WORDPRESS_DB_HOST
-              value: usv-db
+              value: 10.22.80.22
             - name: WORDPRESS_DB_USER
-              value: wordpress
+              value: usv
             - name: WORDPRESS_DB_NAME
-              value: wordpress
+              value: usv
             - name: WORDPRESS_DB_PASSWORD
               valueFrom:
                 secretKeyRef: { name: usv-db, key: wp-password }

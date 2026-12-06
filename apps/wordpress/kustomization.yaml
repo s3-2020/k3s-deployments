@@ -3,6 +3,5 @@ kind: Kustomization
 
 resources:
   - namespace.yaml
-  - db.yaml
   - app.yaml
   - httproute.yaml
