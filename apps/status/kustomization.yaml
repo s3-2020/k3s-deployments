@@ -5,4 +5,5 @@ resources:
   - namespace.yaml
   - deployment.yaml
   - publisher.yaml
+  - publisher-configmap.yaml
   - httproute.yaml

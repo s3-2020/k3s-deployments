@@ -1,0 +1,141 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: status-publisher
+  namespace: status
+data:
+  publish.py: |
+    import json, ssl, socket, urllib.request, datetime, base64
+
+    API = "https://kubernetes.default.svc"
+    TOKEN = open("/var/run/secrets/kubernetes.io/serviceaccount/token").read()
+    CTX = ssl.create_default_context(
+        cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+
+    def check_tcp(host, port, timeout=4):
+        try:
+            s = socket.create_connection((host, port), timeout=timeout)
+            s.close()
+            return "up"
+        except Exception:
+            return "down"
+
+    def check_http(url, timeout=4, ctx=None):
+        try:
+            r = urllib.request.urlopen(url, timeout=timeout, context=ctx)
+            return "up" if r.status < 500 else "degraded"
+        except Exception as e:
+            code = getattr(e, "code", None)
+            return "degraded" if code and code < 500 else "down"
+
+    def k8s(path):
+        req = urllib.request.Request(API + path,
+                                     headers={"Authorization": "Bearer " + TOKEN})
+        with urllib.request.urlopen(req, context=CTX, timeout=8) as r:
+            return json.load(r)
+
+    comps = []
+
+    # 1. API-server — kan vi selve tale med API'et?
+    try:
+        k8s("/version")
+        comps.append({"name": "API-server", "status": "up"})
+    except Exception:
+        comps.append({"name": "API-server", "status": "down"})
+
+    # 2. Nodes — er alle Ready?
+    try:
+        nodes = k8s("/api/v1/nodes")["items"]
+        ready = sum(1 for n in nodes
+                    if any(c.get("type") == "Ready" and c.get("status") == "True"
+                           for c in n.get("status", {}).get("conditions", [])))
+        total = len(nodes)
+        comps.append({"name": "kubelet (%d/%d Ready)" % (ready, total),
+                      "status": "up" if ready == total else "degraded"})
+    except Exception:
+        comps.append({"name": "kubelet", "status": "down"})
+
+    # 3. Cluster-DNS — kan coredns-pod'erne resolve?
+    try:
+        pods = k8s("/api/v1/namespaces/kube-system/pods?labelSelector=k8s-app=kube-dns")
+        running = sum(1 for p in pods.get("items", [])
+                      if p.get("status", {}).get("phase") == "Running")
+        comps.append({"name": "Cluster-DNS (%d pod)" % running,
+                      "status": "up" if running > 0 else "down"})
+    except Exception:
+        comps.append({"name": "Cluster-DNS", "status": "down"})
+
+    # 4. Cilium — er alle agenter klar?
+    try:
+        pods = k8s("/api/v1/namespaces/kube-system/pods?labelSelector=k8s-app=cilium")
+        items = pods.get("items", [])
+        ready = sum(1 for p in items
+                    if all(c.get("ready") for c in p.get("status", {}).get("containerStatuses", [])
+                           if c.get("ready") is not None))
+        comps.append({"name": "Cilium (%d/%d)" % (ready, len(items)),
+                      "status": "up" if ready == len(items) and items else "degraded"})
+    except Exception:
+        comps.append({"name": "Cilium", "status": "down"})
+
+    # 5. Blocky (DNS-filter, Proxmox CT 10.22.50.62)
+    comps.append({"name": "DNS-filter (blocky)", "status": check_tcp("10.22.50.62", 53, 3)})
+
+    # 6. Database (db01, 10.22.80.22)
+    comps.append({"name": "Database (db01)", "status": check_tcp("10.22.80.22", 3306, 3)})
+
+    # 7. Grafana (mon, 10.22.80.200)
+    comps.append({"name": "Grafana (mon)", "status": check_http("http://10.22.80.200:3000/api/health", 4)})
+
+    # 8. Reverse proxy (proxy CT, 10.22.80.20)
+    comps.append({"name": "Proxy", "status": check_tcp("10.22.80.20", 443, 3)})
+
+    ok = all(c["status"] == "up" for c in comps)
+
+    # Hent de seneste events fra K8s API (det virker stadig)
+    def events():
+        try:
+            data = k8s("/api/v1/events?limit=500")
+            items = data.get("items", [])
+            def ts(e):
+                return (e.get("lastTimestamp") or e.get("eventTime")
+                        or e["metadata"].get("creationTimestamp") or "")
+            cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+            def fresh(e):
+                try:
+                    return datetime.datetime.fromisoformat(ts(e).replace("Z", "+00:00")) >= cutoff
+                except Exception:
+                    return True
+            items = [e for e in items if fresh(e)]
+            items.sort(key=ts, reverse=True)
+            seen, uniq = set(), []
+            for e in items:
+                key = (e["involvedObject"].get("kind", "?"),
+                       e["involvedObject"].get("name", "?"), e.get("reason", ""))
+                if key not in seen:
+                    seen.add(key)
+                    uniq.append(e)
+            return [{"time": ts(e),
+                     "type": e.get("type", "Normal"),
+                     "reason": e.get("reason", ""),
+                     "object": "%s/%s" % (e["involvedObject"].get("kind", "?"),
+                                          e["involvedObject"].get("name", "?")),
+                     "message": (e.get("message") or "")[:160]}
+                    for e in uniq[:10]]
+        except Exception:
+            return []
+
+    out = {"ok": ok,
+           "monitoring": True,
+           "components": comps,
+           "firing": [],
+           "pending": [],
+           "recent": [],
+           "events": events(),
+           "updated": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    req = urllib.request.Request(
+        "https://kubernetes.default.svc/api/v1/namespaces/status/configmaps/status-json",
+        data=json.dumps({"data": {"alerts.json": json.dumps(out)}}).encode(),
+        method="PATCH",
+        headers={"Authorization": "Bearer " + TOKEN,
+                 "Content-Type": "application/strategic-merge-patch+json"})
+    urllib.request.urlopen(req, context=CTX, timeout=10)
