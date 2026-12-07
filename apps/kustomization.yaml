@@ -5,9 +5,6 @@ resources:
   - coredns
   - backup
   - status
-  - hubble
-  - grafana
   - flux
   - wordpress
   - dev
-  - prometheus
