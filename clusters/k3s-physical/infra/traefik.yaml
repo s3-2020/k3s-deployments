@@ -1,0 +1,48 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: traefik
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://traefik.github.io/charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  interval: 10m
+  install:
+    createNamespace: true
+  chart:
+    spec:
+      chart: traefik
+      version: "9.9.0"            # pinnnet (appVersion 2.3.1) — bump sker bevidst via git
+      sourceRef:
+        kind: HelmRepository
+        name: traefik
+        namespace: flux-system
+  values:
+    deployment:
+      replicas: 2                # applikations-HA (kap. 9)
+    affinity:                    # top-level i chartet! (ikke under deployment)
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: traefik
+            topologyKey: kubernetes.io/hostname
+    providers:
+      kubernetesGateway:
+        enabled: true            # Gateway API-provider (CRD'erne kommer fra infra/gateway-api-crds.yaml)
+    gateway:
+      enabled: true              # chartet deployerer selv en default Gateway med web-listener
+    service:
+      annotations:
+        lbipam.cilium.io/ips: "10.22.50.60"   # bed Cilium LB IPAM om præcis .60 (puljen fra manifest 1)
+      spec:
+        type: LoadBalancer
+        externalTrafficPolicy: Cluster         # PÅKRÆVET m. L2-annoncering (kap. 7.5)
