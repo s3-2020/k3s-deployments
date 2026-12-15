@@ -1,4 +1,9 @@
 ---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traefik
+---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
@@ -37,12 +42,12 @@ spec:
             topologyKey: kubernetes.io/hostname
     providers:
       kubernetesGateway:
-        enabled: true            # Gateway API-provider (CRD'erne kommer fra infra/gateway-api-crds.yaml)
+        enabled: true            # Gateway API-provider (CRD'erne: infra/gateway-api-crds.yaml)
     gateway:
-      enabled: true              # chartet deployerer selv en default Gateway med web-listener
+      enabled: true              # chartet deployerer selv en default Gateway
     service:
       annotations:
-        lbipam.cilium.io/ips: "10.22.50.60"   # bed Cilium LB IPAM om præcis .60 (puljen fra manifest 1)
+        lbipam.cilium.io/ips: "10.22.50.60"   # Cilium LB IPAM: præcis .60 (manifest 1)
       spec:
         type: LoadBalancer
         externalTrafficPolicy: Cluster         # PÅKRÆVET m. L2-annoncering (kap. 7.5)
