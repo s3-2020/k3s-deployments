@@ -1,0 +1,16 @@
+---
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: vlan50-traefik
+spec:
+  externalIPs: false
+  loadBalancerIPs: true
+  interfaces: ["^eno1$", "^enp0s31f6$"]
+  serviceSelector:
+    matchLabels:
+      app.kubernetes.io/name: traefik
+  nodeSelector:
+    matchExpressions:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
