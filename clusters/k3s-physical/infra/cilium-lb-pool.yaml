@@ -1,0 +1,12 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: vlan50-traefik
+spec:
+  blocks:
+    - start: 10.22.50.60
+      stop: 10.22.50.60
+  serviceSelector:
+    matchLabels:
+      app.kubernetes.io/name: traefik
