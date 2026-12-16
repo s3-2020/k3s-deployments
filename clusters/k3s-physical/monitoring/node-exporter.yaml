@@ -20,7 +20,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: node-exporter
-          image: prometheus/node-exporter:v1.13.1
+          image: quay.io/prometheus/node-exporter:v1.13.1
           args:
             - --path.rootfs=/host/root
             - --web.listen-address=:9100
