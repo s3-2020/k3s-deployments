@@ -1,0 +1,171 @@
+---
+# Prometheus — slim, ekstern-tilgængelig via LB .61 (Cilium LB IPAM + L2)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus
+rules:
+  - apiGroups: [""]
+    resources: [nodes, nodes/proxy, nodes/metrics, services, endpoints, pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5m        # test-throttle: 5 minutters data
+      scrape_timeout: 1m
+    scrape_configs:
+      # kubelet-egne metrics pr. node
+      - job_name: kubernetes-nodes
+        scheme: https
+        tls_config:
+          insecure_skip_verify: true
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets:
+              - 10.22.50.121:10250
+              - 10.22.50.122:10250
+              - 10.22.50.123:10250
+        relabel_configs:
+          - target_label: __metrics_path__
+            replacement: /metrics
+      # cAdvisor: PER-POD CPU/RAM — kildespaltet til k8s-dashboards
+      - job_name: kubernetes-cadvisor
+        scheme: https
+        tls_config:
+          insecure_skip_verify: true
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets:
+              - 10.22.50.121:10250
+              - 10.22.50.122:10250
+              - 10.22.50.123:10250
+        relabel_configs:
+          - target_label: __metrics_path__
+            replacement: /metrics/cadvisor
+      # node-exporter pr. node
+      - job_name: node-exporter
+        static_configs:
+          - targets:
+              - 10.22.50.121:9100
+              - 10.22.50.122:9100
+              - 10.22.50.123:9100
+      # cilium-agent (efter bootstrap-aktivering af prometheus i cilium-values)
+      - job_name: cilium-agent
+        static_configs:
+          - targets:
+              - 10.22.50.121:9962
+              - 10.22.50.122:9962
+              - 10.22.50.123:9962
+      # cilium-operator (lytter allerede)
+      - job_name: cilium-operator
+        static_configs:
+          - targets:
+              - 10.22.50.121:9963
+              - 10.22.50.122:9963
+              - 10.22.50.123:9963
+      # kube-state-metrics: headless-service fundet via endpoints-SD
+      - job_name: kube-state-metrics
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_label_k8s_app]
+            action: keep
+            regex: kube-state-metrics
+          - source_labels: [__address__, __meta_kubernetes_endpoint_port_name]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;http-metrics
+            replacement: $1:8080
+            target_label: __address__
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: prometheus
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: prometheus
+spec:
+  serviceName: prometheus
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: prometheus
+    spec:
+      serviceAccountName: prometheus
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.17.0
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=2d    # test-throttle: 2 døgns historik
+            - --web.enable-lifecycle
+          ports:
+            - containerPort: 9090
+              name: web
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }   # 5m-interval → langt under loftet
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path       # k3s default — ingen CSI endnu (kap. 9)
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: prometheus      # matches LB-pool vlan50-prometheus (.61)
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: prometheus
+  ports:
+    - name: web
+      port: 9090
+      targetPort: web

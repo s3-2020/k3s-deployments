@@ -1,0 +1,13 @@
+---
+# LB-pulje til Prometheus (.61) — parallel med traefik-puljen (.60)
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: vlan50-prometheus
+spec:
+  blocks:
+    - start: 10.22.50.61
+      stop: 10.22.50.61
+  serviceSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
